@@ -35,7 +35,8 @@ struct AboutView: View {
             Toggle(
                 "Check automatically",
                 isOn: Binding(
-                    get: { updates.checksAutomatically }, set: updates.setChecksAutomatically)
+                    get: { updates.checksAutomatically },
+                    set: { updates.setChecksAutomatically($0) })
             )
             .toggleStyle(LitSwitchStyle())
 
