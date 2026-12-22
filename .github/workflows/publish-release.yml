@@ -1,0 +1,53 @@
+name: Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ github.ref_name }}
+      GITHUB_REPO: ${{ github.repository }}
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check that the tag matches the app version
+        run: test "$(plutil -extract CFBundleShortVersionString raw Support/Info.plist)" = "${VERSION#v}"
+
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: git-cliff
+
+      - name: Generate release notes
+        run: git cliff --latest --strip header --output "$RUNNER_TEMP/notes.md"
+
+      - name: Package the app
+        run: |
+          swift build -c release
+          APP=build/dmg/NoSleep.app
+          ditto .build/release/NoSleep "$APP/Contents/MacOS/NoSleep"
+          ditto Support/Info.plist "$APP/Contents/Info.plist"
+          ditto Support/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+          codesign --force --sign - "$APP"
+          ln -s /Applications build/dmg/Applications
+          hdiutil create -volname NoSleep -srcfolder build/dmg -format UDZO \
+            "build/NoSleep-$VERSION-macos-arm64.dmg"
+
+      - name: Publish
+        run: |
+          gh release create "$VERSION" "build/NoSleep-$VERSION-macos-arm64.dmg" \
+            --verify-tag --title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md"

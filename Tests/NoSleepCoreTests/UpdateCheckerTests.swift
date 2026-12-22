@@ -1,0 +1,86 @@
+import Foundation
+import Testing
+
+@testable import NoSleepCore
+
+private actor FakeReleases {
+    var tag: String?
+    var isOffline = false
+    private(set) var requests = 0
+
+    init(tag: String?) { self.tag = tag }
+
+    func setOffline(_ offline: Bool) { isOffline = offline }
+
+    func latest() throws -> String? {
+        requests += 1
+        if isOffline { throw URLError(.notConnectedToInternet) }
+        return tag
+    }
+}
+
+@MainActor
+struct UpdateCheckerTests {
+    private let defaults = InMemoryDefaults()
+    private let now = Date(timeIntervalSince1970: 1_000_000)
+
+    private func makeChecker(_ releases: FakeReleases, current: String = "0.9.0") -> UpdateChecker {
+        UpdateChecker(currentVersion: current, defaults: defaults) { try await releases.latest() }
+    }
+
+    @Test(
+        arguments: [
+            ("v0.10.0", .available("0.10.0")), ("v1.0.0", .available("1.0.0")),
+            ("v0.9.0", .upToDate), ("v0.8.9", .upToDate), (nil, .upToDate),
+        ] as [(String?, UpdateChecker.Status)])
+    func comparesVersionsByNumber(tag: String?, status: UpdateChecker.Status) async {
+        let checker = makeChecker(FakeReleases(tag: tag))
+        await checker.check(now: now)
+        #expect(checker.status == status)
+    }
+
+    @Test func automaticCheckRunsOnceADay() async {
+        let releases = FakeReleases(tag: "v0.9.0")
+        let checker = makeChecker(releases)
+        await checker.checkIfDue(now: now)
+        await checker.checkIfDue(now: now.addingTimeInterval(23 * 3600))
+        #expect(await releases.requests == 1)
+
+        await checker.checkIfDue(now: now.addingTimeInterval(24 * 3600))
+        #expect(await releases.requests == 2)
+    }
+
+    @Test func automaticFailureKeepsStatusAndRetriesInAnHour() async {
+        let releases = FakeReleases(tag: "v1.0.0")
+        let checker = makeChecker(releases)
+        await checker.checkIfDue(now: now)
+        await releases.setOffline(true)
+
+        let nextDay = now.addingTimeInterval(24 * 3600)
+        await checker.checkIfDue(now: nextDay)
+        #expect(checker.newVersion == "1.0.0")
+        await checker.checkIfDue(now: nextDay.addingTimeInterval(1800))
+        #expect(await releases.requests == 2)
+        await checker.checkIfDue(now: nextDay.addingTimeInterval(3600))
+        #expect(await releases.requests == 3)
+    }
+
+    @Test func manualFailureIsReported() async {
+        let releases = FakeReleases(tag: "v1.0.0")
+        await releases.setOffline(true)
+        let checker = makeChecker(releases)
+        await checker.check(now: now)
+        #expect(checker.status == .failed)
+    }
+
+    @Test func automaticCheckCanBeTurnedOff() async {
+        let releases = FakeReleases(tag: "v1.0.0")
+        makeChecker(releases).setChecksAutomatically(false)
+        let relaunched = makeChecker(releases)
+        await relaunched.checkIfDue(now: now)
+        #expect(await releases.requests == 0)
+
+        await relaunched.check(now: now)
+        #expect(relaunched.newVersion == "1.0.0")
+    }
+}

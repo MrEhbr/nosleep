@@ -1,0 +1,56 @@
+# Build & cache directories
+.build/
+build/
+DerivedData/
+
+# Xcode & SwiftPM user state
+.swiftpm/
+xcuserdata/
+*.xcresult
+
+# Release artifacts
+*.dSYM/
+*.dmg
+*.zip
+
+# Test coverage & profiling
+*.profraw
+*.profdata
+*.trace/
+
+# Temporary files
+*~
+.#*
+*.orig
+*.log
+
+# OS-specific
+.DS_Store
+
+# Environment/config
+.env
+.env.*
+!.env.example
+.envrc
+.direnv/
+
+# Security - keys, secrets & signing
+*.pem
+*.key
+*.p8
+*.p12
+*.cer
+*.mobileprovision
+*.provisionprofile
+credentials.json
+*_secret*
+
+# Editor/IDE settings
+.vscode/
+.idea/
+
+# AI assistants & tools
+.cursor/
+.copilot/
+.claude/
+.serena/
