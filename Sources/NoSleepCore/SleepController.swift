@@ -10,20 +10,39 @@ public final class SleepController {
     public private(set) var keepsScreenOn: Bool
     /// Result of the latest attempt to use or check the permission.
     public private(set) var isPermitted = false
+    /// Whether the running session also covers a closed lid.
+    public private(set) var isLidSleepBlocked = false
+    /// Whether another program disabled sleep, as of the last `sync`.
+    public private(set) var isSleepDisabledOutside = false
+    /// Whether a requested stop is waiting for normal sleep to be restored.
+    public private(set) var isStopPending = false
     /// Time of the last state change or `tick`.
     public private(set) var lastUpdate = Date.now
+
+    /// The lid option while off, and what is actually in effect while on.
+    public var isLidModeOn: Bool {
+        session == nil ? staysAwakeWithLidClosed : isLidSleepBlocked
+    }
+
+    /// Whether a session runs without the lid-closed mode the user asked for.
+    public var isMissingLidMode: Bool {
+        session != nil && !isLidSleepBlocked
+            && (staysAwakeWithLidClosed || notice == .lidModeEndedOutside)
+    }
 
     static let needsRestoreKey = "needsSleepRestore"
     static let lidClosedKey = "staysAwakeWithLidClosed"
     static let screenOnKey = "keepsScreenOn"
 
     public let conditions: () -> SystemConditions
+    /// Called after a session ends for a reason other than the user turning it off.
+    @ObservationIgnored public var onAutomaticStop: ((StopReason) -> Void)?
+    /// Called once when such a stop could not restore normal sleep. `tick` keeps retrying.
+    @ObservationIgnored public var onFailedStop: ((StopReason) -> Void)?
     private let sleepSwitch: any SleepSwitch
     private let idleBlocker: any IdleSleepBlocker
     private let defaults: UserDefaults
-    private var isLidSleepBlocked = false
-    private var isSwitching = false
-    private var isStopPending = false
+    private var stopNotice: Notice?
     private var ignoresOutsideDisable = false
 
     public init(
@@ -50,17 +69,18 @@ public final class SleepController {
             return
         }
 
+        let hasCrashNotice = notice == .restoredAfterCrash
         notice = nil
         if staysAwakeWithLidClosed {
             blockLidSleep()
-            guard isLidSleepBlocked, notice == nil else {
-                if isLidSleepBlocked {
-                    session = Session(endsAt: nil)
-                    isStopPending = true
-                }
+            if isLidSleepBlocked, notice != nil {
+                session = Session(endsAt: nil)
+                isStopPending = true
+                stopNotice = nil
                 return
             }
         }
+        if notice == nil, hasCrashNotice { notice = .restoredAfterCrash }
         idleBlocker.hold(keepScreenOn: keepsScreenOn)
         session = Session(endsAt: duration.map(now.addingTimeInterval))
         lastUpdate = now
@@ -96,6 +116,11 @@ public final class SleepController {
         }
     }
 
+    /// Clears the permission warning if the permission was added outside NoSleep.
+    public func recheckMissingPermission() {
+        if notice == .needsPermission { checkPermission() }
+    }
+
     public func setKeepsScreenOn(_ enabled: Bool) {
         keepsScreenOn = enabled
         defaults.set(enabled, forKey: Self.screenOnKey)
@@ -109,36 +134,44 @@ public final class SleepController {
 
     public func stop(notice: Notice? = nil) {
         guard session != nil else { return }
+        let isRetry = isStopPending
+        if !isRetry { stopNotice = notice }
         unblockLidSleep()
         isStopPending = isLidSleepBlocked
-        guard !isLidSleepBlocked else { return }
-        endSession(notice: notice)
+        if !isStopPending {
+            endSession()
+        } else if !isRetry, case .turnedOff(let reason) = stopNotice {
+            onFailedStop?(reason)
+        }
     }
 
-    private func endSession(notice: Notice?) {
+    private func endSession() {
         idleBlocker.release()
         session = nil
         isStopPending = false
         staysAwakeWithLidClosed = Self.savedLidOption(in: defaults)
-        self.notice = notice
+        notice = stopNotice
+        if notice == nil, staysAwakeWithLidClosed, !isPermitted { notice = .needsPermission }
+        if case .turnedOff(let reason) = notice { onAutomaticStop?(reason) }
     }
 
     /// Reconciles the state with a sleep setting changed by another program.
     public func sync() {
-        guard !isSwitching, let isDisabled = sleepSwitch.isSleepDisabled() else { return }
+        guard let isDisabled = sleepSwitch.isSleepDisabled() else { return }
+        isSleepDisabledOutside = isDisabled && !isLidSleepBlocked
         switch (isLidSleepBlocked, isDisabled) {
         case (true, false):
             sleepSwitch.relinquish()
             defaults.set(false, forKey: Self.needsRestoreKey)
             isLidSleepBlocked = false
             if isStopPending {
-                endSession(notice: nil)
+                endSession()
             } else {
                 staysAwakeWithLidClosed = false
                 notice = .lidModeEndedOutside
             }
         case (false, true):
-            if notice == nil, !ignoresOutsideDisable { notice = .sleepDisabledOutside }
+            if notice?.isError != true, !ignoresOutsideDisable { notice = .sleepDisabledOutside }
         case (false, false):
             ignoresOutsideDisable = false
             if notice == .sleepDisabledOutside || notice == .stillBlocked { notice = nil }
@@ -158,6 +191,7 @@ public final class SleepController {
         notice = nil
         if isStopPending {
             stop()
+            if session == nil { notice = nil }
         } else if session != nil, problem == .needsPermission {
             setStaysAwakeWithLidClosed(true)
         } else if session != nil, problem == .stillBlocked {
@@ -183,14 +217,15 @@ public final class SleepController {
 
     /// Ends the session when its timer, the battery, or heat requires it, and retries a failed stop.
     public func tick(now: Date = .now) {
-        guard !isSwitching else { return }
         sync()
         guard let session else { return }
         lastUpdate = now
-        if let reason = StopReason(endsAt: session.endsAt, now: now, conditions: conditions()) {
-            stop(notice: .turnedOff(reason))
-        } else if isStopPending {
+        if isStopPending {
             stop()
+        } else if let reason = StopReason(
+            endsAt: session.endsAt, now: now, conditions: conditions())
+        {
+            stop(notice: .turnedOff(reason))
         }
     }
 
@@ -210,11 +245,10 @@ public final class SleepController {
     }
 
     private func setSleepDisabled(_ disabled: Bool) throws {
-        isSwitching = true
-        defer { isSwitching = false }
         do {
             try sleepSwitch.setSleepDisabled(disabled)
             isPermitted = true
+            isSleepDisabledOutside = false
         } catch {
             isPermitted = error as? SleepSwitchError == .notApplied
             throw error

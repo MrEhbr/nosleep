@@ -19,6 +19,30 @@ private actor FakeReleases {
     }
 }
 
+/// Starts a second check while the first one is waiting for its answer.
+@MainActor
+private final class NestedCheck {
+    weak var checker: UpdateChecker?
+    private(set) var requests = 0
+    private let isAutomatic: Bool
+    private let now: Date
+
+    init(isAutomatic: Bool, now: Date) {
+        self.isAutomatic = isAutomatic
+        self.now = now
+    }
+
+    func request() async {
+        requests += 1
+        guard requests == 1 else { return }
+        if isAutomatic {
+            await checker?.checkIfDue(now: now)
+        } else {
+            await checker?.check(now: now)
+        }
+    }
+}
+
 @MainActor
 struct UpdateCheckerTests {
     private let defaults = InMemoryDefaults()
@@ -63,6 +87,18 @@ struct UpdateCheckerTests {
         #expect(await releases.requests == 2)
         await checker.checkIfDue(now: nextDay.addingTimeInterval(3600))
         #expect(await releases.requests == 3)
+    }
+
+    @Test(arguments: [true, false])
+    func runningCheckIsNotRepeated(automatic: Bool) async {
+        let nested = NestedCheck(isAutomatic: automatic, now: now)
+        let checker = UpdateChecker(currentVersion: "0.9.0", defaults: defaults) {
+            await nested.request()
+            return nil
+        }
+        nested.checker = checker
+        await checker.check(now: now)
+        #expect(nested.requests == 1)
     }
 
     @Test func manualFailureIsReported() async {

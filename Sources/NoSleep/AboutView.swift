@@ -15,10 +15,10 @@ struct AboutView: View {
                     .resizable()
                     .frame(width: 96, height: 96)
                     .accessibilityHidden(true)
-                Text("nosleep")
-                    .font(.system(size: 18, weight: .semibold, design: .monospaced))
+                Text("NoSleep")
+                    .font(.system(size: 18, weight: .semibold))
                 Text("Version \(updates.currentVersion)")
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }

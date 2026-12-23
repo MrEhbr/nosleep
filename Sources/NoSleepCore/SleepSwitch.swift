@@ -49,14 +49,15 @@ public final class PmsetSleepSwitch: SleepSwitch {
         ["/usr/bin/sudo", "-n", "/usr/bin/pmset", "-a", "disablesleep", disabled ? "1" : "0"]
     }
 
-    private static func run(_ command: [String]) throws {
+    static func run(_ command: [String]) throws {
         let process = Process()
         process.executableURL = URL(filePath: command[0])
         process.arguments = Array(command.dropFirst())
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
+        let exited = process.makeExitSignal()
         try process.run()
-        process.waitUntilExit()
+        exited.wait()
         guard process.terminationStatus == 0 else { throw SleepSwitchError.commandFailed }
     }
 

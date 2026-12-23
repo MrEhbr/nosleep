@@ -4,9 +4,11 @@ import Foundation
 @MainActor
 final class Watchdog {
     private let process = Process()
+    private let exited: DispatchSemaphore
     let lifeline = Pipe()
 
     init(command: [String]) throws {
+        exited = process.makeExitSignal()
         process.executableURL = URL(filePath: "/bin/sh")
         // `read` blocks until the parent's end of the pipe closes.
         process.arguments = ["-c", #"read -r _; exec "$@""#, "sh"] + command
@@ -18,6 +20,6 @@ final class Watchdog {
 
     func disarm() {
         process.terminate()
-        process.waitUntilExit()
+        exited.wait()
     }
 }

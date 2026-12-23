@@ -1,28 +1,35 @@
 import SwiftUI
 
-/// Colors of a switched-on control: the inverse of the panel's own scheme.
-struct LitStyle {
-    let fill: Color
-    let content: Color
+extension ShapeStyle where Self == Color {
+    /// Fill of a switched-on control.
+    static var lit: Color { Color(nsColor: .controlAccentColor) }
+    /// Text and symbols on `lit`.
+    static var onLit: Color { Color(nsColor: .onAccent) }
+    /// Secondary text that keeps its contrast on glass.
+    static var glassSecondary: Color { .primary.opacity(0.78) }
+}
 
-    init(_ scheme: ColorScheme) {
-        fill = scheme == .dark ? Color(white: 0.92) : Color(white: 0.16)
-        content = scheme == .dark ? Color(white: 0.12) : .white
+extension NSColor {
+    /// Black on light accent colors, white on the others.
+    fileprivate static let onAccent = NSColor(name: nil) { _ in
+        guard let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) else { return .white }
+        let brightness =
+            0.299 * accent.redComponent + 0.587 * accent.greenComponent
+            + 0.114 * accent.blueComponent
+        return brightness > 0.56 ? .black : .white
     }
 }
 
 struct GlassTileStyle: ButtonStyle {
     let isLit: Bool
     let cornerRadius: CGFloat
-    @Environment(\.colorScheme) private var scheme
 
     func makeBody(configuration: Configuration) -> some View {
-        let lit = LitStyle(scheme)
         configuration.label
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .foregroundStyle(isLit ? AnyShapeStyle(lit.content) : AnyShapeStyle(.primary))
+            .foregroundStyle(isLit ? Color.onLit : .primary)
             .contentShape(.rect(cornerRadius: cornerRadius))
-            .background(isLit ? lit.fill : .clear, in: .rect(cornerRadius: cornerRadius))
+            .background(isLit ? Color.lit : .clear, in: .rect(cornerRadius: cornerRadius))
             .glassEffect(
                 isLit ? .identity : .regular.interactive(), in: .rect(cornerRadius: cornerRadius)
             )
@@ -30,11 +37,40 @@ struct GlassTileStyle: ButtonStyle {
     }
 }
 
-struct LitSwitchStyle: ToggleStyle {
-    @Environment(\.colorScheme) private var scheme
+struct CircleButtonStyle: ButtonStyle {
+    let isLit: Bool
+    let diameter: CGFloat
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var needsShapeCue
 
     func makeBody(configuration: Configuration) -> some View {
-        let lit = LitStyle(scheme)
+        configuration.label
+            .foregroundStyle(isLit ? Color.onLit : .primary)
+            .frame(width: diameter, height: diameter)
+            .background(isLit ? Color.lit : .primary.opacity(0.1), in: .circle)
+            .overlay {
+                if isLit, needsShapeCue {
+                    Circle().strokeBorder(.primary, lineWidth: 2)
+                }
+            }
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .contentShape(.circle)
+            .pointerStyle(.link)
+    }
+}
+
+/// A full-width row that reacts to clicks anywhere.
+struct RowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .contentShape(.rect)
+            .pointerStyle(.link)
+    }
+}
+
+struct LitSwitchStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
         Button {
             configuration.isOn.toggle()
         } label: {
@@ -43,23 +79,48 @@ struct LitSwitchStyle: ToggleStyle {
                     .transaction { $0.animation = nil }
                 Spacer(minLength: 8)
                 Capsule()
-                    .fill(configuration.isOn ? AnyShapeStyle(lit.fill) : AnyShapeStyle(.tertiary))
-                    .frame(width: 38, height: 22)
+                    .fill(configuration.isOn ? Color.lit : .primary.opacity(0.2))
+                    .frame(width: 46, height: 24)
                     .overlay(alignment: configuration.isOn ? .trailing : .leading) {
-                        Circle()
-                            .fill(configuration.isOn ? lit.content : .white)
+                        Capsule()
+                            .fill(.white)
+                            .frame(width: 27, height: 20)
                             .padding(2)
                     }
             }
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .pointerStyle(.link)
+        .buttonStyle(RowButtonStyle())
         .animation(.snappy(duration: 0.18), value: configuration.isOn)
     }
 }
 
-extension ShapeStyle where Self == Color {
-    /// Secondary text that keeps its contrast on glass.
-    static var glassSecondary: Color { .primary.opacity(0.78) }
+/// A row whose round symbol lights up when on.
+struct CircleToggleStyle: ToggleStyle {
+    let symbol: String
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var needsShapeCue
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(configuration.isOn ? Color.onLit : .primary)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        configuration.isOn ? Color.lit : .primary.opacity(0.1), in: .circle
+                    )
+                    .accessibilityHidden(true)
+                configuration.label
+                if configuration.isOn, needsShapeCue {
+                    Spacer(minLength: 0)
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .buttonStyle(RowButtonStyle())
+    }
 }

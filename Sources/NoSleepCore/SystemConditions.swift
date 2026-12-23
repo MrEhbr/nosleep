@@ -11,6 +11,8 @@ public struct SystemConditions: Equatable, Sendable {
         self.isOverheating = isOverheating
     }
 
+    public var isOnBattery: Bool { dischargingBatteryPercent != nil }
+
     public static func current() -> SystemConditions {
         let thermalState = ProcessInfo.processInfo.thermalState
         return SystemConditions(

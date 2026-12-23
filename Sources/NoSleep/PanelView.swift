@@ -6,16 +6,16 @@ struct PanelView: View {
     let controller: SleepController
     let loginItem: LoginItem
     let permission: Permission
+    let preferences: Preferences
+    let notifications: StopNotifications
     let updates: UpdateChecker
-    let releases: GitHubReleases
-    @AppStorage("awakeDuration") private var duration = AwakeDuration.oneHour
-    @Environment(\.colorScheme) private var scheme
+    @State private var showsSettings = false
+    @AppStorage(AwakeDuration.storageKey) private var duration = AwakeDuration.oneHour
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.openURL) private var openURL
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            header
+        VStack(alignment: .leading, spacing: 12) {
+            mainSwitch
             if let notice = controller.notice {
                 noticeView(notice)
                     .transition(
@@ -23,16 +23,16 @@ struct PanelView: View {
                             insertion: .opacity.animation(.easeOut(duration: 0.2)),
                             removal: .identity))
             }
-            powerButton.geometryGroup()
+            Divider()
             durations
             Divider()
-            options
+            settings
             Divider()
-            CommandPreview(controller: controller, duration: duration)
             footer
         }
-        .padding(18)
-        .frame(width: 340)
+        .font(.system(size: 13))
+        .padding(16)
+        .frame(width: 300)
         .onAppear(perform: refresh)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) {
             _ in refresh()
@@ -41,8 +41,10 @@ struct PanelView: View {
 
     private func refresh() {
         controller.sync()
+        controller.recheckMissingPermission()
         permission.refresh()
         loginItem.refresh()
+        notifications.refresh()
     }
 
     private func grantPermission() {
@@ -75,162 +77,121 @@ struct PanelView: View {
 
     private var isAwake: Bool { controller.session != nil }
 
-    private var header: some View {
-        HStack {
-            Text("nosleep")
-                .font(.system(size: 15, weight: .semibold, design: .monospaced))
-            Spacer()
-            timer
-                .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                .foregroundStyle(
-                    isAwake
-                        ? AnyShapeStyle(LitStyle(scheme).content)
-                        : AnyShapeStyle(Color.glassSecondary)
-                )
-                .padding(.horizontal, 11)
-                .padding(.vertical, 4)
-                .background(
-                    isAwake ? AnyShapeStyle(LitStyle(scheme).fill) : AnyShapeStyle(.quaternary),
-                    in: .capsule)
-        }
-    }
-
-    @ViewBuilder private var timer: some View {
-        if let endsAt = controller.session?.endsAt {
-            Text(timerInterval: Date.now...max(.now, endsAt), countsDown: true)
-        } else {
-            Text(isAwake ? "on" : "off")
-        }
-    }
-
-    private var powerButton: some View {
-        Button {
-            if isAwake {
-                controller.stop()
-            } else {
-                controller.start(duration: duration.seconds.map(TimeInterval.init))
+    private var mainSwitch: some View {
+        Toggle(isOn: Binding(get: { isAwake }, set: { _ in controller.toggle() })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(isAwake ? "Staying awake" : "NoSleep")
+                    .font(.system(size: 15, weight: .semibold))
+                Text(status)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.glassSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
-        } label: {
-            Label(
-                isAwake ? "Awake. Click to stop" : "Click to stay awake",
-                systemImage: isAwake ? "sun.max.fill" : "moon.zzz.fill"
-            )
-            .font(.system(size: 14, weight: .semibold))
-            .contentTransition(.symbolEffect(.replace))
-            .animation(.snappy(duration: 0.2), value: isAwake)
         }
-        .buttonStyle(GlassTileStyle(isLit: isAwake, cornerRadius: 16))
-        .frame(height: 60)
+        .toggleStyle(LitSwitchStyle())
+        .geometryGroup()
+    }
+
+    private var status: String {
+        guard let session = controller.session else {
+            return controller.isSleepDisabledOutside
+                ? "Sleep is disabled outside NoSleep" : "Your Mac sleeps as usual"
+        }
+        let end = session.endsAt?.formatted(date: .omitted, time: .shortened) ?? "turned off"
+        let lid =
+            controller.isLidSleepBlocked ? "even with the lid closed" : "only with the lid open"
+        return "Until \(end), \(lid)"
     }
 
     private var durations: some View {
-        GlassEffectContainer(spacing: 2) {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("Duration")
             HStack(spacing: 5) {
                 ForEach(AwakeDuration.allCases) { option in
                     Button {
                         duration = option
-                        controller.changeDuration(to: option.seconds.map(TimeInterval.init))
+                        controller.changeDuration(to: option.interval)
                     } label: {
                         if let label = option.label {
                             Text(label)
-                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                .font(.system(size: 11.5, weight: .semibold))
                         } else {
                             Image(systemName: "infinity")
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                         }
                     }
-                    .buttonStyle(GlassTileStyle(isLit: option == duration, cornerRadius: 9))
+                    .buttonStyle(CircleButtonStyle(isLit: option == duration, diameter: 34))
                     .accessibilityLabel(option.accessibilityLabel)
                     .accessibilityAddTraits(option == duration ? .isSelected : [])
                 }
             }
-            .frame(height: 32)
         }
     }
 
-    private var options: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            OptionRow(
-                title: "Stay awake with lid closed",
-                detail: controller.staysAwakeWithLidClosed
-                    ? "Restored when you quit" : "Sleeps when lid closes",
-                symbol: "laptopcomputer",
-                isOn: controller.staysAwakeWithLidClosed,
-                setOn: controller.setStaysAwakeWithLidClosed)
-            OptionRow(
-                title: "Also keep screen on",
-                detail: controller.keepsScreenOn ? "Screen stays on" : "Screen can turn off",
-                symbol: "sun.max",
-                isOn: controller.keepsScreenOn,
-                setOn: controller.setKeepsScreenOn)
-            OptionRow(
-                title: "Launch at login",
-                detail: loginItem.notice ?? "Starts switched off",
-                symbol: "power",
-                isOn: loginItem.isEnabled,
-                setOn: loginItem.setEnabled)
+    private var settings: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                showsSettings.toggle()
+            } label: {
+                HStack {
+                    sectionTitle("Settings")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.glassSecondary)
+                        .rotationEffect(.degrees(showsSettings ? 90 : 0))
+                }
+            }
+            .buttonStyle(RowButtonStyle())
+            .accessibilityValue(showsSettings ? "Expanded" : "Collapsed")
+            if showsSettings {
+                SettingsSection(
+                    controller: controller, loginItem: loginItem, permission: permission,
+                    notifications: notifications, preferences: preferences,
+                    removePermission: removePermission)
+            }
         }
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.glassSecondary)
     }
 
     private var footer: some View {
-        HStack {
-            TimelineView(.periodic(from: .now, by: 10)) { _ in
-                Text(batteryStatus)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(.glassSecondary)
-            }
-            Spacer()
-            Menu("More", systemImage: "ellipsis") {
-                if permission.isInstalled {
-                    Button("Remove Permission…", action: removePermission)
-                        .disabled(isAwake)
-                } else if controller.isPermitted {
-                    Text("Permission set by system configuration")
-                } else {
-                    Button("Allow Lid-Closed Mode…", action: grantPermission)
-                }
-                Divider()
-                if let version = updates.newVersion {
-                    Button("Download Version \(version)…") { openURL(releases.latestPage) }
-                }
-                Button("About NoSleep") {
-                    openWindow(id: AboutView.windowID)
-                    NSApplication.shared.activate()
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                openWindow(id: AboutView.windowID)
+                NSApplication.shared.activate()
+            } label: {
+                HStack(spacing: 6) {
+                    Text("About NoSleep")
+                    Spacer()
+                    if let version = updates.newVersion {
+                        Circle()
+                            .fill(.lit)
+                            .frame(width: 7, height: 7)
+                        Text("\(version) available")
+                            .font(.caption)
+                            .foregroundStyle(.glassSecondary)
+                    }
                 }
             }
-            .labelStyle(.iconOnly)
-            .menuStyle(.button)
-            .menuIndicator(.hidden)
-            .frame(width: 36)
-            .overlay(alignment: .topTrailing) {
-                if updates.newVersion != nil {
-                    Circle()
-                        .fill(.orange)
-                        .frame(width: 7, height: 7)
-                        .offset(x: 1, y: -1)
-                        .allowsHitTesting(false)
-                }
-            }
-            .disabled(permission.isPrompting)
-            .help(updates.newVersion.map { "Version \($0) is available" } ?? "More options")
             Button {
                 NSApplication.shared.terminate(nil)
             } label: {
-                Text("Quit \(Text("⌘Q").foregroundStyle(.glassSecondary))")
-                    .fontWeight(.semibold)
+                HStack {
+                    Text("Quit")
+                    Spacer()
+                    Text("⌘Q")
+                        .foregroundStyle(.glassSecondary)
+                }
             }
             .keyboardShortcut("q")
-            .frame(width: 80)
             .help("Quit and restore normal sleep")
         }
-        .buttonStyle(GlassTileStyle(isLit: false, cornerRadius: 9))
-        .frame(height: 30)
-    }
-
-    private var batteryStatus: String {
-        guard let percent = controller.conditions().dischargingBatteryPercent else {
-            return "on external power"
-        }
-        return "\(percent)%, stops at \(StopReason.lowBatteryPercent)%"
+        .buttonStyle(RowButtonStyle())
     }
 }

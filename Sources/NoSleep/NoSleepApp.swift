@@ -7,16 +7,6 @@ struct NoSleepApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
     var body: some Scene {
-        MenuBarExtra {
-            PanelView(
-                controller: delegate.controller, loginItem: delegate.loginItem,
-                permission: delegate.permission, updates: delegate.updates,
-                releases: delegate.releases)
-        } label: {
-            MenuBarLabel(controller: delegate.controller)
-        }
-        .menuBarExtraStyle(.window)
-
         Window("About NoSleep", id: AboutView.windowID) {
             AboutView(updates: delegate.updates, releases: delegate.releases)
                 .windowMinimizeBehavior(.disabled)
@@ -30,10 +20,13 @@ struct NoSleepApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let controller = SleepController()
-    let loginItem = LoginItem()
-    let permission = Permission()
+    let preferences = Preferences()
     let releases: GitHubReleases
     let updates: UpdateChecker
+    private let notifications: StopNotifications
+    private let automation: Automation
+    private var statusItem: StatusItem?
+    private var powerMonitor: PowerSourceMonitor?
     private var timer: Timer?
     private var activity: (any NSObjectProtocol)?
 
@@ -43,25 +36,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.releases = releases
         updates = UpdateChecker(
             currentVersion: version as? String ?? "0", latestTag: releases.latestTag)
+        notifications = StopNotifications(preferences: preferences)
+        automation = Automation(
+            controller: controller, preferences: preferences,
+            duration: { AwakeDuration.selected.interval })
         super.init()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        controller.onAutomaticStop = notifications.sendStopped
+        controller.onFailedStop = notifications.sendFailed
         controller.launch()
+        automation.launch()
+        showStatusItem()
+        let powerMonitor = PowerSourceMonitor { [automation] in automation.checkPower() }
+        powerMonitor.start()
+        self.powerMonitor = powerMonitor
         Task { await updates.checkIfDue() }
 
         // Opts out of App Nap.
         activity = ProcessInfo.processInfo.beginActivity(
             options: .userInitiatedAllowingIdleSystemSleep,
             reason: "Monitoring battery, heat and session timer")
-        let timer = Timer(timeInterval: 30, repeats: true) { [controller, updates] _ in
+        let timer = Timer(timeInterval: 30, repeats: true) { [controller, automation, updates] _ in
             MainActor.assumeIsolated {
+                automation.checkPower()
                 controller.tick()
                 Task { await updates.checkIfDue() }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+    }
+
+    private func showStatusItem() {
+        let panel = PanelView(
+            controller: controller, loginItem: LoginItem(), permission: Permission(),
+            preferences: preferences, notifications: notifications, updates: updates)
+        statusItem = StatusItem(controller: controller, preferences: preferences, panel: panel)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
     }
 
     func applicationWillTerminate(_ notification: Notification) {

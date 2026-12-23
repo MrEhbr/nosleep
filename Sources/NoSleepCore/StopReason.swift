@@ -4,6 +4,7 @@ public enum StopReason: Equatable, Sendable {
     case timerEnded
     case lowBattery
     case overheating
+    case unplugged
 
     public static let lowBatteryPercent = 20
 
@@ -26,6 +27,7 @@ public enum StopReason: Equatable, Sendable {
         case .timerEnded: "Timer ended"
         case .lowBattery: "Battery at \(Self.lowBatteryPercent)% or below"
         case .overheating: "Mac is too hot"
+        case .unplugged: "Mac was unplugged"
         }
     }
 }

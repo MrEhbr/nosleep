@@ -23,6 +23,27 @@ struct WatchdogTests {
         #expect(markerExists)
     }
 
+    @Test func waitingForCommandDoesNotRunMainRunLoop() throws {
+        let log = Log()
+        let timer = Timer(timeInterval: 0, repeats: false) { _ in
+            MainActor.assumeIsolated { log.didFire = true }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        defer { timer.invalidate() }
+        try PmsetSleepSwitch.run(["/bin/sleep", "0.2"])
+        #expect(!log.didFire)
+    }
+
+    @Test func failedCommandThrows() {
+        #expect(throws: SleepSwitchError.commandFailed) {
+            try PmsetSleepSwitch.run(["/usr/bin/false"])
+        }
+    }
+
+    @MainActor private final class Log {
+        var didFire = false
+    }
+
     @Test func disarmedWatchdogNeverRunsCommand() async throws {
         let watchdog = try Watchdog(command: ["/usr/bin/touch", marker.path])
         watchdog.disarm()

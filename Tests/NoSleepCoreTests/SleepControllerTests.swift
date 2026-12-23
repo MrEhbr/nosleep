@@ -4,16 +4,16 @@ import Testing
 @testable import NoSleepCore
 
 @MainActor
-private final class FakeSwitch: SleepSwitch {
+final class FakeSwitch: SleepSwitch {
     var isDisabled = false
     var error: SleepSwitchError?
     var disableError: SleepSwitchError?
     var restoreError: SleepSwitchError?
     var wasRelinquished = false
-    var duringSwitch: (() -> Void)?
+    var beforeSwitch: (() -> Void)?
 
     func setSleepDisabled(_ disabled: Bool) throws {
-        duringSwitch?()
+        beforeSwitch?()
         if let error { throw error }
         if !disabled, let restoreError { throw restoreError }
         if disabled, let disableError { throw disableError }
@@ -26,7 +26,7 @@ private final class FakeSwitch: SleepSwitch {
 }
 
 @MainActor
-private final class FakeIdleBlocker: IdleSleepBlocker {
+final class FakeIdleBlocker: IdleSleepBlocker {
     var isHeld = false
     var keepsScreenOn = false
 
@@ -94,21 +94,26 @@ struct SleepControllerTests {
         #expect(!sleepSwitch.isDisabled)
     }
 
-    @Test(arguments: [
-        (21, false, false), (20, false, true), (nil, false, false), (nil, true, true),
-    ])
-    func conditionsEndSession(battery: Int?, hot: Bool, stops: Bool) {
+    @Test(
+        arguments: [
+            (21, false, nil), (20, false, .lowBattery), (nil, false, nil),
+            (nil, true, .overheating),
+        ] as [(Int?, Bool, StopReason?)])
+    func conditionsEndSession(battery: Int?, hot: Bool, reason: StopReason?) {
         var conditions = SystemConditions(dischargingBatteryPercent: 80, isOverheating: false)
         let controller = SleepController(
             sleepSwitch: sleepSwitch, idleBlocker: idleBlocker, defaults: defaults
         ) {
             conditions
         }
+        var reasons: [StopReason?] = []
+        controller.onAutomaticStop = { reasons.append($0) }
         controller.start(duration: nil, now: now)
 
         conditions = SystemConditions(dischargingBatteryPercent: battery, isOverheating: hot)
         controller.tick(now: now)
-        #expect(sleepSwitch.isDisabled == !stops)
+        #expect(sleepSwitch.isDisabled == (reason == nil))
+        #expect(reasons == (reason == nil ? [] : [reason]))
     }
 
     @Test func refusesToStartOnLowBattery() {
@@ -116,15 +121,47 @@ struct SleepControllerTests {
         controller.start(duration: nil, now: now)
         #expect(!sleepSwitch.isDisabled)
         #expect(controller.session == nil)
-        #expect(controller.notice != nil)
+        #expect(controller.notice == .notStarted(.lowBattery))
     }
 
-    @Test func failedStartLeavesNoSession() {
+    @Test(arguments: [
+        (SleepSwitchError.commandFailed, Notice.needsPermission), (.notApplied, .settingIgnored),
+    ])
+    func failedLidModeStillStartsWithLidOpen(error: SleepSwitchError, notice: Notice) {
+        sleepSwitch.disableError = error
+        let controller = makeController()
+        controller.start(duration: 3600, now: now)
+        #expect(controller.session?.endsAt == now.addingTimeInterval(3600))
+        #expect(idleBlocker.isHeld)
+        #expect(!controller.isLidSleepBlocked)
+        #expect(controller.notice == notice)
+
+        controller.stop()
+        #expect(controller.session == nil)
+        #expect(!idleBlocker.isHeld)
+    }
+
+    @Test func grantingPermissionAfterStartCoversClosedLid() {
         sleepSwitch.error = .commandFailed
         let controller = makeController()
-        controller.start(duration: nil, now: now)
-        #expect(controller.session == nil)
-        #expect(controller.notice != nil)
+        controller.start(duration: 3600, now: now)
+        sleepSwitch.error = nil
+        controller.permissionPromptFinished(granted: true)
+        #expect(controller.isLidSleepBlocked)
+        #expect(controller.session?.endsAt == now.addingTimeInterval(3600))
+    }
+
+    @Test func onlyAutomaticStopsAreReported() {
+        let controller = makeController()
+        var reasons: [StopReason] = []
+        controller.onAutomaticStop = { reasons.append($0) }
+        controller.start(duration: 60, now: now)
+        controller.stop()
+        #expect(reasons.isEmpty)
+
+        controller.start(duration: 60, now: now)
+        controller.tick(now: now.addingTimeInterval(60))
+        #expect(reasons == [.timerEnded])
     }
 
     @Test func failedStopKeepsSessionAndRetries() {
@@ -218,7 +255,7 @@ struct SleepControllerTests {
     }
 
     @Test(arguments: [
-        (28_799, "8h"), (28_740, "7h 59m"), (3600, "1h"), (61, "2m"), (1, "1m"), (-5, "0m"),
+        (28_799, "8h"), (28_740, "7h 59m"), (3600, "1h"), (61, "2m"), (1, "1m"), (-61, "0m"),
     ])
     func remainingLabelRoundsUpToMinute(seconds: Int, label: String) {
         let session = Session(endsAt: now.addingTimeInterval(TimeInterval(seconds)))
@@ -285,18 +322,6 @@ struct SleepControllerTests {
         #expect(controller.session == nil)
         #expect(controller.staysAwakeWithLidClosed)
         #expect(!idleBlocker.isHeld)
-    }
-
-    @Test func tickDuringOwnChangeIsNotMistakenForOutsideChange() {
-        let controller = makeController()
-        sleepSwitch.duringSwitch = { controller.tick(now: now) }
-        controller.start(duration: nil, now: now)
-        #expect(controller.notice == nil)
-        #expect(controller.staysAwakeWithLidClosed)
-
-        controller.stop()
-        #expect(controller.notice == nil)
-        #expect(controller.session == nil)
     }
 
     @Test func lidOptionWarnsWithoutPermissionWhileOff() {
@@ -399,15 +424,6 @@ struct SleepControllerTests {
         controller.setStaysAwakeWithLidClosed(false)
         controller.stop()
         #expect(!controller.staysAwakeWithLidClosed)
-    }
-
-    @Test func ignoredSettingEndsStart() {
-        sleepSwitch.disableError = .notApplied
-        let controller = makeController()
-        controller.start(duration: 3600, now: now)
-        #expect(controller.session == nil)
-        #expect(controller.notice == .settingIgnored)
-        #expect(!idleBlocker.isHeld)
     }
 
     @Test func ignoredSettingWithFailedRestoreKeepsStoppableSession() {
@@ -594,5 +610,249 @@ struct SleepControllerTests {
         #expect(controller.session == nil)
         #expect(!sleepSwitch.isDisabled)
         #expect(controller.notice == .permissionGranted)
+    }
+
+    @Test func reasonSurvivesFailedStop() {
+        let (controller, reasons) = makeReportingController()
+        controller.start(duration: nil, now: now)
+        sleepSwitch.restoreError = .commandFailed
+        controller.stop(notice: .turnedOff(.unplugged))
+        #expect(reasons.values.isEmpty)
+
+        sleepSwitch.restoreError = nil
+        controller.tick(now: now)
+        #expect(controller.notice == .turnedOff(.unplugged))
+        #expect(reasons.values == [.unplugged])
+    }
+
+    @Test func reasonSurvivesOutsideRestore() {
+        let (controller, reasons) = makeReportingController()
+        controller.start(duration: 60, now: now)
+        sleepSwitch.restoreError = .commandFailed
+        controller.tick(now: now.addingTimeInterval(60))
+
+        sleepSwitch.isDisabled = false
+        controller.sync()
+        #expect(controller.session == nil)
+        #expect(reasons.values == [.timerEnded])
+    }
+
+    @Test func reasonIsReportedWhenGrantingPermissionFinishesStop() {
+        let (controller, reasons) = makeReportingController()
+        controller.start(duration: 60, now: now)
+        sleepSwitch.restoreError = .commandFailed
+        controller.tick(now: now.addingTimeInterval(60))
+
+        sleepSwitch.restoreError = nil
+        controller.permissionPromptFinished(granted: true)
+        #expect(controller.notice == .permissionGranted)
+        #expect(reasons.values == [.timerEnded])
+    }
+
+    @Test func failedManualStopIsNotReportedAsTimerEnd() {
+        let (controller, reasons) = makeReportingController()
+        controller.start(duration: 60, now: now)
+        sleepSwitch.restoreError = .commandFailed
+        controller.stop()
+
+        sleepSwitch.restoreError = nil
+        controller.tick(now: now.addingTimeInterval(120))
+        #expect(controller.session == nil)
+        #expect(controller.notice == nil)
+        #expect(reasons.values.isEmpty)
+    }
+
+    @Test func missingLidModeIsVisibleUntilFixedOrDeclined() {
+        sleepSwitch.error = .commandFailed
+        let controller = makeController()
+        #expect(!controller.isMissingLidMode)
+        controller.start(duration: nil, now: now)
+        #expect(controller.isMissingLidMode)
+        #expect(!controller.isLidModeOn)
+
+        sleepSwitch.error = nil
+        controller.setStaysAwakeWithLidClosed(true)
+        #expect(!controller.isMissingLidMode)
+        #expect(controller.isLidModeOn)
+
+        sleepSwitch.isDisabled = false
+        controller.sync()
+        #expect(controller.isMissingLidMode)
+        controller.dismissNotice()
+        #expect(!controller.isMissingLidMode)
+    }
+
+    @Test func outsideDisableStaysKnownAfterDismissal() {
+        sleepSwitch.isDisabled = true
+        let controller = makeController()
+        controller.sync()
+        controller.dismissNotice()
+        controller.sync()
+        #expect(controller.isSleepDisabledOutside)
+
+        controller.restoreNormalSleep()
+        #expect(!controller.isSleepDisabledOutside)
+    }
+
+    @Test func ownDisableIsNotReportedAsOutside() {
+        let controller = makeController()
+        controller.start(duration: nil, now: now)
+        controller.sync()
+        #expect(!controller.isSleepDisabledOutside)
+    }
+
+    @Test func failedAutomaticStopIsReportedOnce() {
+        let (controller, reasons) = makeReportingController()
+        let failures = Reasons()
+        controller.onFailedStop = { failures.values.append($0) }
+        controller.start(duration: 60, now: now)
+        sleepSwitch.restoreError = .commandFailed
+        controller.tick(now: now.addingTimeInterval(60))
+        controller.tick(now: now.addingTimeInterval(90))
+        #expect(failures.values == [.timerEnded])
+        #expect(controller.isStopPending)
+
+        sleepSwitch.restoreError = nil
+        controller.tick(now: now.addingTimeInterval(120))
+        #expect(failures.values == [.timerEnded])
+        #expect(reasons.values == [.timerEnded])
+        #expect(!controller.isStopPending)
+    }
+
+    @Test func failedManualStopIsNotReported() {
+        let controller = makeController()
+        let failures = Reasons()
+        controller.onFailedStop = { failures.values.append($0) }
+        controller.start(duration: 60, now: now)
+        sleepSwitch.restoreError = .commandFailed
+        controller.stop()
+        controller.tick(now: now.addingTimeInterval(60))
+        #expect(controller.isStopPending)
+        #expect(failures.values.isEmpty)
+    }
+
+    @Test func outsideDisableReplacesOldStopMessage() {
+        let controller = makeController()
+        controller.start(duration: 60, now: now)
+        controller.tick(now: now.addingTimeInterval(60))
+        #expect(controller.notice == .turnedOff(.timerEnded))
+
+        sleepSwitch.isDisabled = true
+        controller.sync()
+        #expect(controller.notice == .sleepDisabledOutside)
+    }
+
+    @Test func permissionWarningReturnsAfterStop() {
+        sleepSwitch.error = .commandFailed
+        let controller = makeController()
+        controller.launch()
+        controller.start(duration: nil, now: now)
+        controller.stop()
+        #expect(controller.notice == .needsPermission)
+    }
+
+    @Test func crashRestoreStaysReportedWhenSessionStartsAtLaunch() {
+        makeController().start(duration: nil, now: now)
+        let relaunched = makeController()
+        relaunched.launch()
+        relaunched.start(duration: nil, now: now)
+        #expect(relaunched.session != nil)
+        #expect(relaunched.notice == .restoredAfterCrash)
+    }
+
+    @Test func permissionAddedOutsideClearsWarning() {
+        sleepSwitch.error = .commandFailed
+        let controller = makeController()
+        controller.launch()
+        controller.recheckMissingPermission()
+        #expect(controller.notice == .needsPermission)
+
+        sleepSwitch.error = nil
+        controller.recheckMissingPermission()
+        #expect(controller.notice == nil)
+    }
+
+    @Test func restoreFlagIsSavedBeforeSleepIsDisabled() {
+        var wasSaved = false
+        sleepSwitch.beforeSwitch = {
+            wasSaved = defaults.bool(forKey: SleepController.needsRestoreKey)
+        }
+        makeController().start(duration: nil, now: now)
+        #expect(wasSaved)
+    }
+
+    @Test func restoreFlagIsClearedWhenSleepWasNotDisabled() {
+        sleepSwitch.error = .commandFailed
+        makeController().start(duration: nil, now: now)
+        #expect(!defaults.bool(forKey: SleepController.needsRestoreKey))
+    }
+
+    @Test func restoreFlagIsClearedAfterOutsideRestore() {
+        let controller = makeController()
+        controller.start(duration: nil, now: now)
+        #expect(defaults.bool(forKey: SleepController.needsRestoreKey))
+        sleepSwitch.isDisabled = false
+        controller.sync()
+        #expect(!defaults.bool(forKey: SleepController.needsRestoreKey))
+    }
+
+    @Test func screenOptionAppliesFromStart() {
+        let controller = makeController()
+        controller.setKeepsScreenOn(true)
+        #expect(!idleBlocker.isHeld)
+        controller.start(duration: nil, now: now)
+        #expect(idleBlocker.keepsScreenOn)
+    }
+
+    @Test func startAndTickUpdateTheClock() {
+        let controller = makeController()
+        controller.start(duration: 3600, now: now)
+        #expect(controller.lastUpdate == now)
+        controller.tick(now: now.addingTimeInterval(30))
+        #expect(controller.lastUpdate == now.addingTimeInterval(30))
+    }
+
+    @Test func restoringOutsideChangeKeepsOwnSession() {
+        let controller = makeController()
+        controller.start(duration: nil, now: now)
+        controller.restoreNormalSleep()
+        #expect(sleepSwitch.isDisabled)
+    }
+
+    @Test func failedRestoreMessageClearsOnceSleepIsNormal() {
+        let controller = makeController()
+        sleepSwitch.isDisabled = true
+        sleepSwitch.restoreError = .commandFailed
+        controller.restoreNormalSleep()
+        #expect(controller.notice == .stillBlocked)
+
+        sleepSwitch.isDisabled = false
+        controller.sync()
+        #expect(controller.notice == nil)
+    }
+
+    @Test func failedStartDoesNotRepeatOldStopReason() {
+        let (controller, reasons) = makeReportingController()
+        controller.start(duration: 60, now: now)
+        controller.tick(now: now.addingTimeInterval(60))
+
+        sleepSwitch.disableError = .notApplied
+        sleepSwitch.restoreError = .notApplied
+        controller.start(duration: 60, now: now)
+        sleepSwitch.restoreError = nil
+        controller.tick(now: now)
+        #expect(controller.session == nil)
+        #expect(reasons.values == [.timerEnded])
+    }
+
+    private final class Reasons {
+        var values: [StopReason] = []
+    }
+
+    private func makeReportingController() -> (SleepController, Reasons) {
+        let controller = makeController()
+        let reasons = Reasons()
+        controller.onAutomaticStop = { reasons.values.append($0) }
+        return (controller, reasons)
     }
 }
