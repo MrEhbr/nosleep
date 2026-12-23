@@ -13,8 +13,8 @@ Use it when a download, build, backup or remote session has to finish while you'
 
 ## Features
 
-- **Works with the lid closed.** No charger, external display or keyboard needed.
-- **Timer.** From 15 minutes to 8 hours, or until you turn it off. The time left shows in the menubar.
+- **Works with the lid closed.** No charger, external display or password needed.
+- **Timer.** From 15 minutes to 8 hours, or until you turn it off. The panel shows when it ends.
 - **Stops by itself.** Normal sleep returns when the timer ends, the battery drops to 20% or the Mac gets too hot.
 - **Cleans up after itself.** Quitting restores normal sleep, and so does a crash or force quit.
 - **Turns on for you.** When it opens or when you plug in, if you want that. A click on the icon works too.
@@ -40,7 +40,7 @@ This puts NoSleep in `~/Applications` and opens it.
 
 1. Click the moon in the menubar. If you can't see it, look behind the `«`.
 2. Pick a duration.
-3. Turn on the switch at the top. The moon turns into a sun, and the line under the switch says whether you can close the lid. A sun with a warning sign means it works only with the lid open, or that it couldn't turn off. Open the panel to see which.
+3. Turn on the switch at the top. The moon turns into a sun, and the line under the switch says whether you can close the lid. A sun with a warning sign means it works only with the lid open.
 
 Turn the switch off to stop early. Picking another duration while awake restarts the timer.
 
@@ -54,40 +54,12 @@ Everything else is under **Settings**:
 | **Turn on at launch** | Starts keeping the Mac awake as soon as NoSleep opens |
 | **Turn on when plugged in** | Starts when you connect the charger |
 | **Turn off when unplugged** | Stops when you disconnect the charger |
-| **Notify when it stops** | Tells you when the timer, battery, heat or unplugging ended it, or if it couldn't turn off |
+| **Notify when it stops** | Tells you when the timer, battery, heat or unplugging ended it |
 | **Click icon to turn on or off** | One click switches it. Right-click the icon to open the panel |
 | **Colored menubar icon** | Makes the sun orange |
 
 > [!WARNING]
 > A closed Mac that is awake still makes heat. Don't leave it running in a bag or sleeve.
-
-## Permission
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/permission-dark.png">
-  <img src="assets/permission-light.png" width="300" align="right" alt="The NoSleep panel asking for permission, with Not now and Allow buttons">
-</picture>
-
-macOS lets only an administrator change what happens when the lid closes. The first time, click **Allow…** and enter your password in the macOS prompt. NoSleep never sees the password. Until then NoSleep still works, but only with the lid open. **Not now** turns off **Stay awake with lid closed**.
-
-This adds one rule, `/etc/sudoers.d/nosleep`. It lets your user account run exactly two commands without a password: turn lid-closed sleep off, and turn it back on. Other programs running under your account can use those two commands as well.
-
-To take the permission back, turn NoSleep off and choose **Settings > Remove lid-closed permission…**.
-
-<br clear="right">
-
-<details>
-<summary>Using nix-darwin?</summary>
-
-You can declare the rule in your configuration instead:
-
-```nix
-security.sudo.extraConfig = ''
-  <user> ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1
-'';
-```
-
-</details>
 
 ## Updates
 
@@ -97,37 +69,38 @@ The request carries nothing about you or your Mac beyond what any web request do
 
 ## How it works
 
-NoSleep asks macOS not to sleep when idle, the same way `caffeinate` does. For a closed lid it also turns on the `disablesleep` setting through `pmset`, then checks that macOS applied it.
+NoSleep asks macOS not to sleep when idle, the same way `caffeinate` does. For a closed lid it also turns off lid sleep in the macOS kernel. That needs no password and changes no system files.
 
-That setting stays on until something turns it off, so a small helper process waits in the background and restores sleep if NoSleep crashes. If the helper is stopped too, or the Mac loses power, NoSleep restores sleep the next time it opens.
+macOS sometimes turns lid sleep back on, so NoSleep turns it off again every second. A small helper process waits in the background and restores lid sleep if NoSleep crashes. While the charger and an external display are connected, macOS itself turns lid sleep off, so NoSleep leaves it that way. If you turn NoSleep off or quit it then, the helper restores lid sleep after you disconnect.
 
-Battery level, heat and the timer are checked every 30 seconds. NoSleep also tells you if another program changes the same setting.
+Battery level, heat and the timer are checked every 30 seconds.
 
 **Known limits**
 
-- Apple doesn't document `disablesleep`, so a macOS update could change it.
+- Connecting or disconnecting the charger or a display while the lid is closed can still put the Mac to sleep. Open the lid first.
+- Apple doesn't document this lid setting, so a macOS update could change it.
+- Other apps that keep a closed Mac awake, such as Amphetamine, use the same setting. Use one at a time.
 - If NoSleep freezes without quitting, the helper can't tell, and the Mac stays awake until you force quit it.
 
 ## If your Mac won't sleep
 
-Open NoSleep and turn it off. If the app is gone, run:
+Open NoSleep and turn it off. If the app is gone, restart the Mac, which resets the lid setting.
+
+If the panel says **Sleep is disabled outside NoSleep**, another tool left the `disablesleep` setting on. To turn it off, run:
 
 ```sh
 sudo pmset -a disablesleep 0
+```
+
+To see what NoSleep, the lid and sleep did recently, run this in the source folder:
+
+```sh
+just logs 1h
 ```
 
 ## Uninstall
 
-1. Turn NoSleep off.
-2. Choose **Settings > Remove lid-closed permission…**, then quit.
-3. Delete NoSleep from your Applications folder.
-
-If you deleted the app first, remove the rule by hand:
-
-```sh
-sudo pmset -a disablesleep 0
-sudo rm -f /etc/sudoers.d/nosleep
-```
+Quit NoSleep and delete it from your Applications folder.
 
 ## License
 

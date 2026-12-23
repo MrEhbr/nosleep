@@ -4,8 +4,6 @@ import SwiftUI
 struct NoticeBanner: View {
     let notice: Notice
     let dismiss: () -> Void
-    let restoreSleep: () -> Void
-    let grantPermission: () -> Void
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -13,22 +11,9 @@ struct NoticeBanner: View {
                 .foregroundStyle(notice.isError ? .red : .orange)
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text(notice.message)
-                    .fixedSize(horizontal: false, vertical: true)
-                if notice == .sleepDisabledOutside {
-                    Button("Restore normal sleep", systemImage: "moon.zzz", action: restoreSleep)
-                        .controlSize(.small)
-                        .pointerStyle(.link)
-                }
-                if notice.isPermissionProblem {
-                    Button("Allow…", systemImage: "lock.open", action: grantPermission)
-                        .controlSize(.small)
-                        .pointerStyle(.link)
-                        .help("Asks for an administrator password once")
-                }
-            }
-            .font(.subheadline)
+            Text(notice.message)
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
 
             Button("Dismiss", systemImage: "xmark", action: dismiss)

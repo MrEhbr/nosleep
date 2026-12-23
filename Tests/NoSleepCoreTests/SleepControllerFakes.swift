@@ -3,25 +3,19 @@ import Foundation
 @testable import NoSleepCore
 
 @MainActor
-final class FakeSwitch: SleepSwitch {
-    var isDisabled = false
-    var error: SleepSwitchError?
-    var disableError: SleepSwitchError?
-    var restoreError: SleepSwitchError?
-    var didCancelRestoreOnExit = false
-    var beforeSwitch: (() -> Void)?
+final class FakeLidBlocker: LidSleepBlocker {
+    var onLoss: (() -> Void)?
+    var isHeld = false
+    var fails = false
+    var beforeHold: (() -> Void)?
 
-    func setSleepDisabled(_ disabled: Bool) throws {
-        beforeSwitch?()
-        if let error { throw error }
-        if !disabled, let restoreError { throw restoreError }
-        if disabled, let disableError { throw disableError }
-        isDisabled = disabled
+    func hold() throws {
+        beforeHold?()
+        if fails { throw LidSwitchError.unavailable }
+        isHeld = true
     }
 
-    func isSleepDisabled() -> Bool? { isDisabled }
-    func hasPermission() -> Bool { error != .commandFailed }
-    func cancelRestoreOnExit() { didCancelRestoreOnExit = true }
+    func release() { isHeld = false }
 }
 
 @MainActor

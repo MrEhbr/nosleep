@@ -1,4 +1,5 @@
 app := "build/NoSleep.app"
+process := "NoSleep.app/Contents/MacOS/NoSleep$"
 
 # Show available targets
 help:
@@ -23,11 +24,15 @@ install: build quit
     ditto {{ app }} ~/Applications/NoSleep.app
     open ~/Applications/NoSleep.app
 
+# Show what NoSleep, the lid and sleep did, such as `just logs 10m`
+logs last="1h":
+    /usr/bin/log show --last {{ last }} --style compact --predicate '(process == "NoSleep" AND subsystem == "local.nosleep") OR (process == "kernel" AND (eventMessage BEGINSWITH "PMRD: Clamshell" OR eventMessage BEGINSWITH "PMRD: sleep reason"))'
+
 # Quit the running app and wait for it to close
 [private]
 quit:
-    ! pgrep -xq NoSleep || osascript -e 'quit app id "local.nosleep"'
-    for _ in $(seq 50); do pgrep -xq NoSleep || exit 0; sleep 0.1; done; echo "NoSleep is still running" >&2; exit 1
+    ! pgrep -qf '{{ process }}' || osascript -e 'quit app id "local.nosleep"'
+    for _ in $(seq 50); do pgrep -qf '{{ process }}' || exit 0; sleep 0.1; done; echo "NoSleep is still running" >&2; exit 1
 
 # Run lint and tests
 check: lint test

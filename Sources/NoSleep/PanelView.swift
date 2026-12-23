@@ -5,7 +5,6 @@ import SwiftUI
 struct PanelView: View {
     let controller: SleepController
     let loginItem: LoginItem
-    let permission: Permission
     let preferences: Preferences
     let notifications: StopNotifications
     let updates: UpdateChecker
@@ -17,7 +16,7 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 12) {
             mainSwitch
             if let notice = controller.notice {
-                noticeView(notice)
+                NoticeBanner(notice: notice, dismiss: controller.dismissNotice)
                     .transition(
                         .asymmetric(
                             insertion: .opacity.animation(.easeOut(duration: 0.2)),
@@ -40,39 +39,9 @@ struct PanelView: View {
     }
 
     private func refresh() {
-        controller.sync()
-        controller.recheckMissingPermission()
-        permission.refresh()
+        controller.refresh()
         loginItem.refresh()
         notifications.refresh()
-    }
-
-    private func grantPermission() {
-        permission.install(completion: controller.permissionPromptFinished)
-    }
-
-    private func removePermission() {
-        permission.remove { removed in
-            if removed {
-                controller.checkPermission()
-            } else {
-                controller.permissionPromptFinished(granted: false)
-            }
-        }
-    }
-
-    @ViewBuilder private func noticeView(_ notice: Notice) -> some View {
-        if notice == .needsPermission {
-            PermissionCard(
-                title: notice.message,
-                decline: { controller.setStaysAwakeWithLidClosed(false) },
-                grant: grantPermission)
-        } else {
-            NoticeBanner(
-                notice: notice, dismiss: controller.dismissNotice,
-                restoreSleep: controller.restoreNormalSleep,
-                grantPermission: grantPermission)
-        }
     }
 
     private var isAwake: Bool { controller.session != nil }
@@ -147,9 +116,8 @@ struct PanelView: View {
             .accessibilityValue(showsSettings ? "Expanded" : "Collapsed")
             if showsSettings {
                 SettingsSection(
-                    controller: controller, loginItem: loginItem, permission: permission,
-                    notifications: notifications, preferences: preferences,
-                    removePermission: removePermission)
+                    controller: controller, loginItem: loginItem,
+                    notifications: notifications, preferences: preferences)
             }
         }
     }

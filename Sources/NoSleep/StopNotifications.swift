@@ -40,20 +40,10 @@ final class StopNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func sendStopped(_ reason: StopReason) {
-        send(title: "Your Mac can sleep again", body: reason.message)
-    }
-
-    func sendFailed(_ reason: StopReason) {
-        send(
-            title: "Your Mac still can't sleep",
-            body: "\(reason.message), but NoSleep couldn't turn off. Open it to fix this")
-    }
-
-    private func send(title: String, body: String) {
         guard preferences.notifiesWhenStopped else { return }
         let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
+        content.title = "Your Mac can sleep again"
+        content.body = reason.message
         content.sound = .default
         let center = UNUserNotificationCenter.current()
         center.delegate = self

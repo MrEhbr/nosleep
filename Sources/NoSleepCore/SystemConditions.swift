@@ -5,10 +5,15 @@ public struct SystemConditions: Equatable, Sendable {
     /// Charge from 0 to 100, or `nil` on external power or without a battery.
     public var dischargingBatteryPercent: Int?
     public var isOverheating: Bool
+    /// Whether `pmset disablesleep` is on.
+    public var isSleepDisabled: Bool
 
-    public init(dischargingBatteryPercent: Int?, isOverheating: Bool) {
+    public init(
+        dischargingBatteryPercent: Int?, isOverheating: Bool, isSleepDisabled: Bool = false
+    ) {
         self.dischargingBatteryPercent = dischargingBatteryPercent
         self.isOverheating = isOverheating
+        self.isSleepDisabled = isSleepDisabled
     }
 
     public var isOnBattery: Bool { dischargingBatteryPercent != nil }
@@ -17,7 +22,8 @@ public struct SystemConditions: Equatable, Sendable {
         let thermalState = ProcessInfo.processInfo.thermalState
         return SystemConditions(
             dischargingBatteryPercent: readDischargingBatteryPercent(),
-            isOverheating: thermalState == .serious || thermalState == .critical
+            isOverheating: thermalState == .serious || thermalState == .critical,
+            isSleepDisabled: PowerManagement.flag("SleepDisabled") == true
         )
     }
 

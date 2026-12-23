@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 @MainActor
 @Observable
@@ -8,16 +9,12 @@ public final class SleepController {
     public private(set) var notice: Notice?
     public private(set) var staysAwakeWithLidClosed: Bool
     public private(set) var keepsScreenOn: Bool
-    /// Result of the latest attempt to use or check the permission.
-    public private(set) var isPermitted = false
     /// Whether the running session also covers a closed lid.
     public private(set) var isLidSleepBlocked = false {
         didSet { defaults.set(isLidSleepBlocked, forKey: Self.needsRestoreKey) }
     }
-    /// Whether another program disabled sleep, as of the last `sync`.
+    /// Whether `pmset disablesleep` was on at the last `refresh`.
     public private(set) var isSleepDisabledOutside = false
-    /// Whether a requested stop is waiting for normal sleep to be restored.
-    public private(set) var isStopPending = false
     /// Time of the last state change or `tick`.
     public private(set) var lastUpdate = Date.now
 
@@ -28,8 +25,7 @@ public final class SleepController {
 
     /// Whether a session runs without the lid-closed mode the user asked for.
     public var isMissingLidMode: Bool {
-        session != nil && !isLidSleepBlocked
-            && (staysAwakeWithLidClosed || notice == .lidModeEndedOutside)
+        session != nil && !isLidSleepBlocked && staysAwakeWithLidClosed
     }
 
     static let needsRestoreKey = "needsSleepRestore"
@@ -39,53 +35,41 @@ public final class SleepController {
     public let conditions: () -> SystemConditions
     /// Called after a session ends for a reason other than the user turning it off.
     @ObservationIgnored public var onAutomaticStop: ((StopReason) -> Void)?
-    /// Called once when such a stop could not restore normal sleep. `tick` keeps retrying.
-    @ObservationIgnored public var onFailedStop: ((StopReason) -> Void)?
-    private let sleepSwitch: any SleepSwitch
+    private let lidBlocker: any LidSleepBlocker
     private let idleBlocker: any IdleSleepBlocker
     private let defaults: UserDefaults
-    private var stopNotice: Notice?
-    private var ignoresOutsideDisable = false
 
     public init(
-        sleepSwitch: any SleepSwitch = PmsetSleepSwitch(),
+        lidBlocker: any LidSleepBlocker = LidHold(),
         idleBlocker: any IdleSleepBlocker = PowerAssertion(),
         defaults: UserDefaults = .standard,
         conditions: @escaping () -> SystemConditions = SystemConditions.current
     ) {
-        self.sleepSwitch = sleepSwitch
+        self.lidBlocker = lidBlocker
         self.idleBlocker = idleBlocker
         self.defaults = defaults
         self.conditions = conditions
-        staysAwakeWithLidClosed = Self.savedLidOption(in: defaults)
+        staysAwakeWithLidClosed = defaults.object(forKey: Self.lidClosedKey) as? Bool ?? true
         keepsScreenOn = defaults.object(forKey: Self.screenOnKey) as? Bool ?? false
-    }
-
-    private static func savedLidOption(in defaults: UserDefaults) -> Bool {
-        defaults.object(forKey: lidClosedKey) as? Bool ?? true
+        lidBlocker.onLoss = { [weak self] in
+            self?.isLidSleepBlocked = false
+            self?.notice = .lidModeUnavailable
+        }
     }
 
     public func start(duration: TimeInterval?, now: Date = .now) {
         if let reason = StopReason(endsAt: nil, now: now, conditions: conditions()) {
             notice = .notStarted(reason)
+            Logger.noSleep.notice("Not started: \(reason.message, privacy: .public)")
             return
         }
 
-        let hasCrashNotice = notice == .restoredAfterCrash
-        notice = nil
-        if staysAwakeWithLidClosed {
-            blockLidSleep()
-            if isLidSleepBlocked, notice != nil {
-                session = Session(endsAt: nil)
-                isStopPending = true
-                stopNotice = nil
-                return
-            }
-        }
-        if notice == nil, hasCrashNotice { notice = .restoredAfterCrash }
+        if notice != .quitUnexpectedly { notice = nil }
+        if staysAwakeWithLidClosed { blockLidSleep() }
         idleBlocker.hold(keepScreenOn: keepsScreenOn)
         session = Session(endsAt: duration.map(now.addingTimeInterval))
         lastUpdate = now
+        logSession("On")
     }
 
     /// Restarts the running session's timer; `nil` removes it.
@@ -93,34 +77,16 @@ public final class SleepController {
         guard session != nil else { return }
         session = Session(endsAt: duration.map(now.addingTimeInterval))
         lastUpdate = now
+        logSession("Timer changed")
     }
 
     public func setStaysAwakeWithLidClosed(_ enabled: Bool) {
         if session != nil {
             notice = nil
             if enabled { blockLidSleep() } else { unblockLidSleep() }
-            guard isLidSleepBlocked == enabled else { return }
         }
         staysAwakeWithLidClosed = enabled
         defaults.set(enabled, forKey: Self.lidClosedKey)
-        if isStopPending { stop() }
-        checkPermission()
-    }
-
-    /// Warns while off when lid-closed mode is selected but not permitted.
-    public func checkPermission() {
-        guard session == nil else { return }
-        isPermitted = sleepSwitch.hasPermission()
-        if staysAwakeWithLidClosed, !isPermitted {
-            notice = .needsPermission
-        } else if notice == .needsPermission {
-            notice = nil
-        }
-    }
-
-    /// Clears the permission warning if the permission was added outside NoSleep.
-    public func recheckMissingPermission() {
-        if notice == .needsPermission { checkPermission() }
     }
 
     public func setKeepsScreenOn(_ enabled: Bool) {
@@ -130,129 +96,51 @@ public final class SleepController {
     }
 
     public func dismissNotice() {
-        if notice == .sleepDisabledOutside { ignoresOutsideDisable = true }
         notice = nil
     }
 
     public func stop(notice: Notice? = nil) {
         guard session != nil else { return }
-        let isRetry = isStopPending
-        if !isRetry { stopNotice = notice }
         unblockLidSleep()
-        isStopPending = isLidSleepBlocked
-        if !isStopPending {
-            endSession()
-        } else if !isRetry, case .turnedOff(let reason) = stopNotice {
-            onFailedStop?(reason)
-        }
-    }
-
-    private func endSession() {
         idleBlocker.release()
         session = nil
-        isStopPending = false
-        staysAwakeWithLidClosed = Self.savedLidOption(in: defaults)
-        notice = stopNotice
-        if notice == nil, staysAwakeWithLidClosed, !isPermitted { notice = .needsPermission }
+        self.notice = notice
+        Logger.noSleep.notice("\(notice?.message ?? "Turned off", privacy: .public)")
         if case .turnedOff(let reason) = notice { onAutomaticStop?(reason) }
     }
 
-    /// Reconciles the state with a sleep setting changed by another program.
-    public func sync() {
-        guard let isDisabled = sleepSwitch.isSleepDisabled() else { return }
-        isSleepDisabledOutside = isDisabled && !isLidSleepBlocked
-        switch (isLidSleepBlocked, isDisabled) {
-        case (true, false):
-            sleepSwitch.cancelRestoreOnExit()
-            isLidSleepBlocked = false
-            if isStopPending {
-                endSession()
-            } else {
-                staysAwakeWithLidClosed = false
-                notice = .lidModeEndedOutside
-            }
-        case (false, true):
-            if notice?.isError != true, !ignoresOutsideDisable { notice = .sleepDisabledOutside }
-        case (false, false):
-            ignoresOutsideDisable = false
-            if notice == .sleepDisabledOutside || notice == .stillBlocked { notice = nil }
-        case (true, true):
-            break
-        }
+    /// Reads the system state that other programs can change.
+    public func refresh() {
+        isSleepDisabledOutside = conditions().isSleepDisabled
     }
 
-    /// Reports the result of an administrator prompt and retries the change that needed it.
-    public func permissionPromptFinished(granted: Bool) {
-        guard granted else {
-            if notice?.isPermissionProblem != true { notice = .permissionNotChanged }
-            return
-        }
-        let problem = notice
-        isPermitted = true
-        notice = nil
-        switch problem {
-        case _ where isStopPending:
-            stop()
-            if session == nil { notice = nil }
-        case .needsPermission where session != nil: setStaysAwakeWithLidClosed(true)
-        case .stillBlocked where session != nil: setStaysAwakeWithLidClosed(false)
-        case .stillBlocked: restoreNormalSleep()
-        default: break
-        }
-        if notice == nil { notice = .permissionGranted }
-    }
-
-    /// Clears a sleep block set by another program.
-    public func restoreNormalSleep() {
-        guard !isLidSleepBlocked else { return }
-        do {
-            try setSleepDisabled(false)
-            notice = nil
-        } catch SleepSwitchError.notApplied {
-            notice = .settingIgnored
-        } catch {
-            notice = .stillBlocked
-        }
-    }
-
-    /// Ends the session when its timer, the battery, or heat requires it, and retries a failed stop.
+    /// Ends the session when its timer, the battery, or heat requires it.
     public func tick(now: Date = .now) {
-        sync()
+        refresh()
         guard let session else { return }
         lastUpdate = now
-        if isStopPending {
-            stop()
-        } else if let reason = StopReason(
-            endsAt: session.endsAt, now: now, conditions: conditions())
-        {
+        if let reason = StopReason(endsAt: session.endsAt, now: now, conditions: conditions()) {
             stop(notice: .turnedOff(reason))
         }
     }
 
-    /// Brings the state in line with the system when the app launches.
-    public func launch() {
-        restoreAfterCrash()
-        sync()
-        checkPermission()
-    }
-
     /// Restores normal sleep when a previous run exited without doing so.
-    func restoreAfterCrash() {
+    public func launch() {
+        refresh()
         guard defaults.bool(forKey: Self.needsRestoreKey) else { return }
+        Logger.noSleep.notice("The last run ended without restoring lid sleep")
         isLidSleepBlocked = true
-        session = Session(endsAt: nil)
-        stop(notice: .restoredAfterCrash)
+        unblockLidSleep()
+        notice = .quitUnexpectedly
     }
 
-    private func setSleepDisabled(_ disabled: Bool) throws {
-        do {
-            try sleepSwitch.setSleepDisabled(disabled)
-            isPermitted = true
-            isSleepDisabledOutside = false
-        } catch {
-            isPermitted = error as? SleepSwitchError == .notApplied
-            throw error
-        }
+    private func logSession(_ event: String) {
+        let timeLeft = session?.remainingLabel(at: lastUpdate) ?? "no timer"
+        Logger.noSleep.notice(
+            """
+            \(event, privacy: .public): \(timeLeft, privacy: .public), \
+            lid mode \(self.isLidSleepBlocked), screen on \(self.keepsScreenOn)
+            """)
     }
 
     private func blockLidSleep() {
@@ -260,23 +148,17 @@ public final class SleepController {
         // Saves the restore flag before the switch changes.
         isLidSleepBlocked = true
         do {
-            try setSleepDisabled(true)
-        } catch SleepSwitchError.notApplied {
-            unblockLidSleep()
-            if !isLidSleepBlocked { notice = .settingIgnored }
+            try lidBlocker.hold()
         } catch {
             isLidSleepBlocked = false
-            notice = .needsPermission
+            notice = .lidModeUnavailable
+            Logger.noSleep.error("Lid sleep not blocked: \(error, privacy: .public)")
         }
     }
 
     private func unblockLidSleep() {
         guard isLidSleepBlocked else { return }
-        do {
-            try setSleepDisabled(false)
-            isLidSleepBlocked = false
-        } catch {
-            notice = .stillBlocked
-        }
+        lidBlocker.release()
+        isLidSleepBlocked = false
     }
 }

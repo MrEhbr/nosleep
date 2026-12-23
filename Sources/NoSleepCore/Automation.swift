@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Starts and stops sessions when the app launches or the power source changes.
 @MainActor
@@ -27,6 +28,7 @@ public final class Automation {
         let isOnBattery = controller.conditions().isOnBattery
         guard isOnBattery != wasOnBattery else { return }
         wasOnBattery = isOnBattery
+        Logger.noSleep.notice("Power: \(isOnBattery ? "battery" : "external", privacy: .public)")
         if isOnBattery {
             if preferences.turnsOffWhenUnplugged { controller.stop(notice: .turnedOff(.unplugged)) }
         } else if preferences.turnsOnWhenPluggedIn {

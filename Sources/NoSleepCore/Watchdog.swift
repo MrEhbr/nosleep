@@ -1,25 +1,28 @@
 import Foundation
 
-/// Child process that runs a command when this process exits for any reason.
+/// Child process that acts when this process exits for any reason, unless disarmed first.
 @MainActor
 final class Watchdog {
     private let process = Process()
-    private let exited: DispatchSemaphore
-    let lifeline = Pipe()
+    private let lifeline = Pipe()
 
+    /// The command must treat the end of its input as the trigger, and any input as disarming.
     init(command: [String]) throws {
-        exited = process.makeExitSignal()
-        process.executableURL = URL(filePath: "/bin/sh")
-        // `read` blocks until the parent's end of the pipe closes.
-        process.arguments = ["-c", #"read -r _; exec "$@""#, "sh"] + command
+        process.executableURL = URL(filePath: command[0])
+        process.arguments = Array(command.dropFirst())
         process.standardInput = lifeline
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
+        _ = fcntl(lifeline.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         try process.run()
     }
 
     func disarm() {
-        process.terminate()
-        exited.wait()
+        try? lifeline.fileHandleForWriting.write(contentsOf: Data([0]))
+        trigger()
+    }
+
+    func trigger() {
+        try? lifeline.fileHandleForWriting.close()
     }
 }

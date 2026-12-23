@@ -9,18 +9,12 @@ final class StatusItem: NSObject, NSPopoverDelegate {
     private struct Appearance: Equatable {
         let isAwake: Bool
         let isMissingLidMode: Bool
-        let isStopPending: Bool
         let remaining: String?
         let isColored: Bool
     }
 
-    private static let warningSymbol = "sun.max.trianglebadge.exclamationmark.fill"
-
-    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let popover = NSPopover()
-    /// Holds the panel in place while the icon changes width.
-    private let anchor = NSWindow(
-        contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
     private let controller: SleepController
     private let preferences: Preferences
     private var closedAt = Date.distantPast
@@ -39,16 +33,12 @@ final class StatusItem: NSObject, NSPopoverDelegate {
         popover.animates = false
         popover.delegate = self
 
-        anchor.backgroundColor = .clear
-        anchor.isOpaque = false
-        anchor.ignoresMouseEvents = true
-        anchor.level = .statusBar
-        anchor.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-
         item.button?.target = self
         item.button?.action = #selector(clicked)
         item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
-        item.button?.imagePosition = .imageLeading
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(screensChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
         observeAppearance()
     }
 
@@ -59,14 +49,9 @@ final class StatusItem: NSObject, NSPopoverDelegate {
     }
 
     private func showPanel() {
-        guard let button = item.button, let menuBar = button.window, let view = anchor.contentView,
-            !popover.isShown
-        else { return }
+        guard let button = item.button, !popover.isShown else { return }
         NSApplication.shared.activate()
-        anchor.setFrame(
-            menuBar.convertToScreen(button.convert(button.bounds, to: nil)), display: false)
-        anchor.orderFront(nil)
-        popover.show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         let window = popover.contentViewController?.view.window
         window?.makeKey()
         window?.makeFirstResponder(nil)
@@ -74,7 +59,10 @@ final class StatusItem: NSObject, NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         closedAt = .now
-        anchor.orderOut(nil)
+    }
+
+    @objc private func screensChanged() {
+        popover.close()
     }
 
     @objc private func clicked() {
@@ -95,7 +83,6 @@ final class StatusItem: NSObject, NSPopoverDelegate {
             Appearance(
                 isAwake: controller.session != nil,
                 isMissingLidMode: controller.isMissingLidMode,
-                isStopPending: controller.isStopPending,
                 remaining: controller.session?.remainingLabel(at: controller.lastUpdate),
                 isColored: preferences.colorsMenuBarIcon)
         }
@@ -108,10 +95,11 @@ final class StatusItem: NSObject, NSPopoverDelegate {
         let (name, label) =
             if !appearance.isAwake {
                 ("moon.zzz", "NoSleep, off")
-            } else if appearance.isStopPending {
-                (Self.warningSymbol, "NoSleep, couldn't turn off")
             } else if appearance.isMissingLidMode {
-                (Self.warningSymbol, "NoSleep, awake with the lid open only")
+                (
+                    "sun.max.trianglebadge.exclamationmark.fill",
+                    "NoSleep, awake with the lid open only"
+                )
             } else {
                 ("sun.max.fill", "NoSleep, awake")
             }
@@ -125,7 +113,6 @@ final class StatusItem: NSObject, NSPopoverDelegate {
         } else {
             item.button?.image = symbol
         }
-        item.button?.title = appearance.remaining ?? ""
         item.button?.setAccessibilityLabel(
             [label, appearance.remaining].compactMap(\.self).joined(separator: ", "))
     }

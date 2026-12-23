@@ -16,7 +16,8 @@ struct AutomationTests {
     private func make(battery: Int?) -> (Automation, SleepController, Power) {
         let power = Power(battery: battery)
         let controller = SleepController(
-            sleepSwitch: FakeSwitch(), idleBlocker: FakeIdleBlocker(), defaults: InMemoryDefaults()
+            lidBlocker: FakeLidBlocker(), idleBlocker: FakeIdleBlocker(),
+            defaults: InMemoryDefaults()
         ) {
             SystemConditions(dischargingBatteryPercent: power.battery, isOverheating: false)
         }

@@ -5,38 +5,27 @@ import Testing
 
 @MainActor
 struct SleepControllerTests {
-    let sleepSwitch = FakeSwitch()
+    let lidBlocker = FakeLidBlocker()
     let idleBlocker = FakeIdleBlocker()
     let defaults = InMemoryDefaults()
     let now = Date(timeIntervalSince1970: 1_000_000)
 
     func makeController(battery: Int? = nil, hot: Bool = false) -> SleepController {
         SleepController(
-            sleepSwitch: sleepSwitch, idleBlocker: idleBlocker, defaults: defaults
+            lidBlocker: lidBlocker, idleBlocker: idleBlocker, defaults: defaults
         ) {
             SystemConditions(dischargingBatteryPercent: battery, isOverheating: hot)
         }
     }
 
-    final class Reasons {
-        var values: [StopReason] = []
-    }
-
-    func makeReportingController() -> (SleepController, Reasons) {
-        let controller = makeController()
-        let reasons = Reasons()
-        controller.onAutomaticStop = { reasons.values.append($0) }
-        return (controller, reasons)
-    }
-
     @Test func startAndStopToggleSleep() {
         let controller = makeController()
         controller.start(duration: nil, now: now)
-        #expect(sleepSwitch.isDisabled)
+        #expect(lidBlocker.isHeld)
         #expect(controller.session != nil)
 
         controller.stop()
-        #expect(!sleepSwitch.isDisabled)
+        #expect(!lidBlocker.isHeld)
         #expect(controller.session == nil)
     }
 
@@ -45,10 +34,10 @@ struct SleepControllerTests {
         controller.start(duration: 3600, now: now)
 
         controller.tick(now: now.addingTimeInterval(3599))
-        #expect(sleepSwitch.isDisabled)
+        #expect(lidBlocker.isHeld)
 
         controller.tick(now: now.addingTimeInterval(3600))
-        #expect(!sleepSwitch.isDisabled)
+        #expect(!lidBlocker.isHeld)
         #expect(controller.session == nil)
     }
 
@@ -58,22 +47,22 @@ struct SleepControllerTests {
         controller.changeDuration(to: 7200, now: now.addingTimeInterval(1800))
 
         controller.tick(now: now.addingTimeInterval(8999))
-        #expect(sleepSwitch.isDisabled)
+        #expect(lidBlocker.isHeld)
         controller.tick(now: now.addingTimeInterval(9000))
-        #expect(!sleepSwitch.isDisabled)
+        #expect(!lidBlocker.isHeld)
     }
 
     @Test func changingDurationWhileOffDoesNotStartSession() {
         let controller = makeController()
         controller.changeDuration(to: 3600, now: now)
         #expect(controller.session == nil)
-        #expect(!sleepSwitch.isDisabled)
+        #expect(!lidBlocker.isHeld)
     }
 
     @Test func refusesToStartOnLowBattery() {
         let controller = makeController(battery: 15)
         controller.start(duration: nil, now: now)
-        #expect(!sleepSwitch.isDisabled)
+        #expect(!lidBlocker.isHeld)
         #expect(controller.session == nil)
         #expect(controller.notice == .notStarted(.lowBattery))
     }

@@ -1,8 +1,19 @@
 import AppKit
 import NoSleepCore
 import SwiftUI
+import os
 
 @main
+enum Main {
+    static func main() {
+        if LidSleepHelper.isRequested {
+            LidSleepHelper.run()
+        } else {
+            NoSleepApp.main()
+        }
+    }
+}
+
 struct NoSleepApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
@@ -44,8 +55,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Logger.noSleep.notice("NoSleep \(self.updates.currentVersion, privacy: .public) opened")
         controller.onAutomaticStop = notifications.sendStopped
-        controller.onFailedStop = notifications.sendFailed
         controller.launch()
         automation.launch()
         showStatusItem()
@@ -71,8 +82,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showStatusItem() {
         let panel = PanelView(
-            controller: controller, loginItem: LoginItem(), permission: Permission(),
-            preferences: preferences, notifications: notifications, updates: updates)
+            controller: controller, loginItem: LoginItem(), preferences: preferences,
+            notifications: notifications, updates: updates)
         statusItem = StatusItem(controller: controller, preferences: preferences, panel: panel)
     }
 
@@ -82,5 +93,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         controller.stop()
+        Logger.noSleep.notice("NoSleep quit")
     }
 }

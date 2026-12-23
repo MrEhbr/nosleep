@@ -4,10 +4,8 @@ import SwiftUI
 struct SettingsSection: View {
     let controller: SleepController
     let loginItem: LoginItem
-    let permission: Permission
     let notifications: StopNotifications
     @Bindable var preferences: Preferences
-    let removePermission: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -38,16 +36,6 @@ struct SettingsSection: View {
                 .font(.caption)
                 .foregroundStyle(.glassSecondary)
                 .padding(.top, 2)
-            if permission.isInstalled {
-                Button("Remove lid-closed permission…", action: removePermission)
-                    .font(.caption)
-                    .buttonStyle(RowButtonStyle())
-                    .foregroundStyle(.glassSecondary)
-                    .disabled(controller.session != nil || permission.isPrompting)
-                    .help(
-                        controller.session == nil
-                            ? "Asks for an administrator password" : "Turn NoSleep off first")
-            }
         }
     }
 
