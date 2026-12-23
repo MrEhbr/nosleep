@@ -72,10 +72,6 @@ final class StatusItem: NSObject, NSPopoverDelegate {
         window?.makeFirstResponder(nil)
     }
 
-    private func closePanel() {
-        popover.performClose(nil)
-    }
-
     func popoverDidClose(_ notification: Notification) {
         closedAt = .now
         anchor.orderOut(nil)
@@ -88,7 +84,7 @@ final class StatusItem: NSObject, NSPopoverDelegate {
         if preferences.togglesWithClick, !isSecondary {
             toggleAwake()
         } else if popover.isShown {
-            closePanel()
+            popover.performClose(nil)
         } else if closedAt.timeIntervalSinceNow < -0.3 {
             showPanel()
         }

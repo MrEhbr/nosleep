@@ -20,6 +20,14 @@ extension NSColor {
     }
 }
 
+extension View {
+    fileprivate func litCircle(_ isLit: Bool, diameter: CGFloat) -> some View {
+        foregroundStyle(isLit ? Color.onLit : .primary)
+            .frame(width: diameter, height: diameter)
+            .background(isLit ? Color.lit : .primary.opacity(0.1), in: .circle)
+    }
+}
+
 struct GlassTileStyle: ButtonStyle {
     let isLit: Bool
     let cornerRadius: CGFloat
@@ -44,9 +52,7 @@ struct CircleButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(isLit ? Color.onLit : .primary)
-            .frame(width: diameter, height: diameter)
-            .background(isLit ? Color.lit : .primary.opacity(0.1), in: .circle)
+            .litCircle(isLit, diameter: diameter)
             .overlay {
                 if isLit, needsShapeCue {
                     Circle().strokeBorder(.primary, lineWidth: 2)
@@ -106,11 +112,7 @@ struct CircleToggleStyle: ToggleStyle {
             HStack(spacing: 10) {
                 Image(systemName: symbol)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(configuration.isOn ? Color.onLit : .primary)
-                    .frame(width: 28, height: 28)
-                    .background(
-                        configuration.isOn ? Color.lit : .primary.opacity(0.1), in: .circle
-                    )
+                    .litCircle(configuration.isOn, diameter: 28)
                     .accessibilityHidden(true)
                 configuration.label
                 if configuration.isOn, needsShapeCue {

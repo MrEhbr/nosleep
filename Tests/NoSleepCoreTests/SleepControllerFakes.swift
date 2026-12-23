@@ -8,7 +8,7 @@ final class FakeSwitch: SleepSwitch {
     var error: SleepSwitchError?
     var disableError: SleepSwitchError?
     var restoreError: SleepSwitchError?
-    var wasRelinquished = false
+    var didCancelRestoreOnExit = false
     var beforeSwitch: (() -> Void)?
 
     func setSleepDisabled(_ disabled: Bool) throws {
@@ -21,7 +21,7 @@ final class FakeSwitch: SleepSwitch {
 
     func isSleepDisabled() -> Bool? { isDisabled }
     func hasPermission() -> Bool { error != .commandFailed }
-    func relinquish() { wasRelinquished = true }
+    func cancelRestoreOnExit() { didCancelRestoreOnExit = true }
 }
 
 @MainActor

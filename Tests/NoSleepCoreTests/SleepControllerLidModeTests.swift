@@ -75,7 +75,7 @@ extension SleepControllerTests {
         #expect(controller.notice == .lidModeEndedOutside)
         #expect(controller.session != nil)
         #expect(idleBlocker.isHeld)
-        #expect(sleepSwitch.wasRelinquished)
+        #expect(sleepSwitch.didCancelRestoreOnExit)
     }
 
     @Test func outsideDisableIsReportedAndCanBeRestored() {

@@ -18,11 +18,10 @@ enum AwakeDuration: Int, CaseIterable, Identifiable {
 
     var id: Self { self }
 
-    var seconds: Int? {
-        self == .untilTurnedOff ? nil : rawValue * 60
+    /// `nil` for the untimed option.
+    var interval: TimeInterval? {
+        self == .untilTurnedOff ? nil : TimeInterval(rawValue * 60)
     }
-
-    var interval: TimeInterval? { seconds.map(TimeInterval.init) }
 
     /// `nil` for the untimed option.
     var label: String? {
@@ -34,8 +33,8 @@ enum AwakeDuration: Int, CaseIterable, Identifiable {
     }
 
     var accessibilityLabel: String {
-        guard let seconds else { return "Until turned off" }
-        return Duration.seconds(seconds).formatted(
+        guard let interval else { return "Until turned off" }
+        return Duration.seconds(interval).formatted(
             .units(allowed: [.hours, .minutes], width: .wide))
     }
 }

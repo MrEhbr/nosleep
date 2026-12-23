@@ -9,7 +9,7 @@ public protocol SleepSwitch {
     /// Whether the setting can be changed. Leaves its value as it is.
     func hasPermission() -> Bool
     /// Gives up restoring sleep on exit, leaving the system value unchanged.
-    func relinquish()
+    func cancelRestoreOnExit()
 }
 
 public enum SleepSwitchError: Error {
@@ -29,18 +29,18 @@ public final class PmsetSleepSwitch: SleepSwitch {
         do {
             try Self.run(Self.command(disabled: disabled))
         } catch {
-            if disabled { relinquish() }
+            if disabled { cancelRestoreOnExit() }
             throw error
         }
         try waitUntilApplied(disabled)
-        if !disabled { relinquish() }
+        if !disabled { cancelRestoreOnExit() }
     }
 
     public func hasPermission() -> Bool {
         (try? Self.run(Self.command(disabled: isSleepDisabled() ?? false))) != nil
     }
 
-    public func relinquish() {
+    public func cancelRestoreOnExit() {
         watchdog?.disarm()
         watchdog = nil
     }

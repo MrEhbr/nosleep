@@ -11,7 +11,9 @@ public final class SleepController {
     /// Result of the latest attempt to use or check the permission.
     public private(set) var isPermitted = false
     /// Whether the running session also covers a closed lid.
-    public private(set) var isLidSleepBlocked = false
+    public private(set) var isLidSleepBlocked = false {
+        didSet { defaults.set(isLidSleepBlocked, forKey: Self.needsRestoreKey) }
+    }
     /// Whether another program disabled sleep, as of the last `sync`.
     public private(set) var isSleepDisabledOutside = false
     /// Whether a requested stop is waiting for normal sleep to be restored.
@@ -161,8 +163,7 @@ public final class SleepController {
         isSleepDisabledOutside = isDisabled && !isLidSleepBlocked
         switch (isLidSleepBlocked, isDisabled) {
         case (true, false):
-            sleepSwitch.relinquish()
-            defaults.set(false, forKey: Self.needsRestoreKey)
+            sleepSwitch.cancelRestoreOnExit()
             isLidSleepBlocked = false
             if isStopPending {
                 endSession()
@@ -189,15 +190,14 @@ public final class SleepController {
         let problem = notice
         isPermitted = true
         notice = nil
-        if isStopPending {
+        switch problem {
+        case _ where isStopPending:
             stop()
             if session == nil { notice = nil }
-        } else if session != nil, problem == .needsPermission {
-            setStaysAwakeWithLidClosed(true)
-        } else if session != nil, problem == .stillBlocked {
-            setStaysAwakeWithLidClosed(false)
-        } else if problem == .stillBlocked {
-            restoreNormalSleep()
+        case .needsPermission where session != nil: setStaysAwakeWithLidClosed(true)
+        case .stillBlocked where session != nil: setStaysAwakeWithLidClosed(false)
+        case .stillBlocked: restoreNormalSleep()
+        default: break
         }
         if notice == nil { notice = .permissionGranted }
     }
@@ -257,8 +257,7 @@ public final class SleepController {
 
     private func blockLidSleep() {
         guard !isLidSleepBlocked else { return }
-        // Persisted before the switch changes.
-        defaults.set(true, forKey: Self.needsRestoreKey)
+        // Saves the restore flag before the switch changes.
         isLidSleepBlocked = true
         do {
             try setSleepDisabled(true)
@@ -266,7 +265,6 @@ public final class SleepController {
             unblockLidSleep()
             if !isLidSleepBlocked { notice = .settingIgnored }
         } catch {
-            defaults.set(false, forKey: Self.needsRestoreKey)
             isLidSleepBlocked = false
             notice = .needsPermission
         }
@@ -276,7 +274,6 @@ public final class SleepController {
         guard isLidSleepBlocked else { return }
         do {
             try setSleepDisabled(false)
-            defaults.set(false, forKey: Self.needsRestoreKey)
             isLidSleepBlocked = false
         } catch {
             notice = .stillBlocked

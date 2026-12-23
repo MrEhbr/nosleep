@@ -61,7 +61,7 @@ public final class UpdateChecker {
 
     /// Checks once a day, or an hour after a failure. A failure keeps the previous status.
     public func checkIfDue(now: Date = .now) async {
-        guard checksAutomatically, now >= nextCheck, status != .checking else { return }
+        guard checksAutomatically, now >= nextCheck else { return }
         let previous = status
         await check(now: now)
         if status == .failed { status = previous }
