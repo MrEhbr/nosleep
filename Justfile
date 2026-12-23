@@ -18,11 +18,11 @@ build:
 run: build quit
     open {{ app }}
 
-# Install the app into ~/Applications and open it
+# Install the app into /Applications and open it
 install: build quit
-    rm -rf ~/Applications/NoSleep.app
-    ditto {{ app }} ~/Applications/NoSleep.app
-    open ~/Applications/NoSleep.app
+    rm -rf /Applications/NoSleep.app
+    ditto {{ app }} /Applications/NoSleep.app
+    open /Applications/NoSleep.app
 
 # Show what NoSleep, the lid and sleep did, such as `just logs 10m`
 logs last="1h":

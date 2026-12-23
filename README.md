@@ -34,7 +34,7 @@ Or build it from source with [`just`](https://just.systems) and Swift 6.2 or lat
 just install
 ```
 
-This puts NoSleep in `~/Applications` and opens it.
+This puts NoSleep in `/Applications` and opens it.
 
 ## Use
 
